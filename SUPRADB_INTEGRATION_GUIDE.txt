@@ -1,0 +1,705 @@
+================================================================================
+TECHNICAL ARCHITECTURE DOCUMENT: CONNECTING SUPRADB / SUPABASE TO APEX RACING UI
+================================================================================
+Document Version : 2.0.0
+Target Platform  : React (Vite + TypeScript/Tailwind CSS)
+Target Database  : SupraDB / Supabase (PostgreSQL 15+ Engine with PostgREST & Realtime)
+Last Updated     : 2026-10-12
+Classification   : Technical Specification & Implementation Manual
+================================================================================
+
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+1. EXECUTIVE OVERVIEW & TOPOLOGY
+2. POSTGRESQL / SUPRADB RELATIONAL SCHEMA (DDL)
+3. ENVIRONMENT CONFIGURATION & CLIENT INITIALIZATION
+4. AUTHENTICATION & SESSION PERSISTENCE (LOGIN SCREEN INTEGRATION)
+5. CORE DATA ACCESS LAYER (REACT QUERY / CUSTOM HOOKS)
+6. ATOMIC TRANSACTIONS VIA POSTGRES RPC (INVENTORY CHECKOUT LOGIC)
+7. REALTIME SYNCHRONIZATION (MULTI-DEVICE WORKSHOP WEBSOCKETS)
+8. ROW-LEVEL SECURITY (RLS) & ROLE-BASED ACCESS CONTROL (RBAC)
+9. STORAGE BUCKET INTEGRATION (RECEIPTS & TOOL CAD/IMAGES)
+10. PRODUCTION MIGRATION STEP-BY-STEP CHECKLIST
+
+================================================================================
+1. EXECUTIVE OVERVIEW & TOPOLOGY
+================================================================================
+
+The current frontend application operates with reactive local React state 
+initialized via mock fixtures in `/src/data/`. To convert this interface into a 
+multi-user, production-ready workshop management portal, SupraDB / Supabase 
+provides:
+  - Managed PostgreSQL 15+ relational persistence with ACID transactions.
+  - Built-in GoTrue JWT authentication mapped directly to internal user profiles.
+  - PostgREST auto-generated RESTful API endpoints for type-safe CRUD operations.
+  - WebSocket Realtime engine (elixir phoenix channels) broadcasting change data 
+    capture (CDC) events across phones, workshop tablets, and laptops.
+  - S3-compatible Blob Storage for invoice receipts and CAD/item photos.
+
+Architecture Topology:
++-------------------------------------------------------------------------+
+|                  Client Devices (React 19 / Vite SPA)                   |
+|   - Real Mobile View (iOS / Android Safari & Chrome - No Scrollbars)   |
+|   - Laptop & Desktop View (Chrome, Firefox, Safari - Full Nav Rail)     |
++-------------------------------------------------------------------------+
+                                    |  HTTPS (REST) & WSS (Realtime)
+                                    v
++-------------------------------------------------------------------------+
+|                        SupraDB / Supabase Gateway                       |
+|   - GoTrue Auth Service (JWT validation, session tokens, passwords)     |
+|   - PostgREST (Automatic REST translation from SQL tables)              |
+|   - Realtime Engine (Postgres WAL replication -> WebSockets)            |
+|   - Storage API (S3 bucket proxy for expense receipts & tool pictures)  |
++-------------------------------------------------------------------------+
+                                    |
+                                    v
++-------------------------------------------------------------------------+
+|                       PostgreSQL 15+ Core Database                      |
+|   - Row-Level Security (RLS) policies                                  |
+|   - PL/pgSQL Stored Procedures (Atomic Tool Checkout & Return)         |
+|   - Relational Tables (profiles, inventory, transactions, leads, etc.)  |
++-------------------------------------------------------------------------+
+
+================================================================================
+2. POSTGRESQL / SUPRADB RELATIONAL SCHEMA (DDL)
+================================================================================
+
+Run the following SQL migration script in your SupraDB / Supabase SQL Editor:
+
+-- 2.1 Enum Definitions
+CREATE TYPE user_role AS ENUM (
+  'Admin',
+  'Team Lead',
+  'Finance',
+  'Inventory',
+  'Leads',
+  'Member'
+);
+
+CREATE TYPE item_status_enum AS ENUM (
+  'Available',
+  'Issued',
+  'Maintenance',
+  'Damaged'
+);
+
+CREATE TYPE request_status_enum AS ENUM (
+  'Pending',
+  'Approved',
+  'Rejected'
+);
+
+CREATE TYPE transaction_type_enum AS ENUM (
+  'expense',
+  'income'
+);
+
+-- 2.2 Profiles Table (Linked to auth.users)
+CREATE TABLE public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  initials VARCHAR(4) NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  phone TEXT,
+  role user_role NOT NULL DEFAULT 'Member',
+  subsystem TEXT NOT NULL DEFAULT 'Chassis',
+  year TEXT DEFAULT '3rd Year',
+  status TEXT DEFAULT 'Active',
+  items_holding_count INT DEFAULT 0,
+  joined_date TEXT DEFAULT 'Aug 2023',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.3 Inventory Items Table
+CREATE TABLE public.inventory_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  status item_status_enum NOT NULL DEFAULT 'Available',
+  quantity INT NOT NULL DEFAULT 1,
+  available_quantity INT NOT NULL DEFAULT 1,
+  issued_quantity INT NOT NULL DEFAULT 0,
+  location TEXT NOT NULL,
+  condition TEXT NOT NULL DEFAULT 'Good',
+  specifications JSONB DEFAULT '{}'::jsonb,
+  image_type TEXT DEFAULT 'tool',
+  image_url TEXT,
+  last_calibrated TEXT,
+  calibration_due TEXT,
+  serial_number TEXT,
+  unit_cost NUMERIC(10, 2) DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.4 Inventory Checkout History
+CREATE TABLE public.inventory_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  item_id UUID NOT NULL REFERENCES public.inventory_items(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  member_name TEXT NOT NULL,
+  type TEXT NOT NULL, -- 'issued', 'returned', 'maintenance'
+  quantity INT NOT NULL DEFAULT 1,
+  notes TEXT,
+  expected_return_date DATE,
+  recorded_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.5 Financial Accounts (Club Treasury)
+CREATE TABLE public.financial_accounts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  balance NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+  type TEXT NOT NULL, -- 'Bank Account', 'Petty Cash', 'Sponsor Grant'
+  account_number TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.6 Treasury Transactions
+CREATE TABLE public.transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  amount NUMERIC(10, 2) NOT NULL,
+  type transaction_type_enum NOT NULL,
+  category TEXT NOT NULL,
+  subsystem TEXT,
+  date DATE NOT NULL DEFAULT CURRENT_DATE,
+  paid_to TEXT,
+  source TEXT,
+  recorded_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  recorded_by_name TEXT NOT NULL,
+  receipt_url TEXT,
+  status TEXT DEFAULT 'Completed',
+  account_id UUID REFERENCES public.financial_accounts(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.7 Purchase / Budget Requests
+CREATE TABLE public.requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  subsystem TEXT NOT NULL,
+  amount NUMERIC(10, 2) NOT NULL,
+  vendor TEXT,
+  urgency TEXT NOT NULL DEFAULT 'Medium', -- 'Low', 'Medium', 'High', 'Critical'
+  requested_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  requested_by_name TEXT NOT NULL,
+  status request_status_enum NOT NULL DEFAULT 'Pending',
+  date DATE NOT NULL DEFAULT CURRENT_DATE,
+  justification TEXT,
+  part_link TEXT,
+  approved_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  approved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.8 Sponsorship & Corporate Leads
+CREATE TABLE public.sponsor_leads (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  company TEXT NOT NULL,
+  tier TEXT NOT NULL, -- 'Title', 'Platinum', 'Gold', 'Silver', 'Bronze'
+  stage TEXT NOT NULL DEFAULT 'Initial Contact', -- 'Initial Contact', 'Pitching', 'Proposal Sent', 'Confirmed', 'Declined'
+  value NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+  contact_person TEXT,
+  email TEXT,
+  phone TEXT,
+  notes TEXT,
+  assigned_to UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  last_interaction DATE DEFAULT CURRENT_DATE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2.9 Unified Activity Log
+CREATE TABLE public.activity_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  title TEXT NOT NULL,
+  target TEXT NOT NULL,
+  user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  user_name TEXT NOT NULL,
+  category TEXT NOT NULL, -- 'inventory', 'finance', 'requests', 'system'
+  action_type TEXT NOT NULL, -- 'issue', 'return', 'expense', 'income', 'approve'
+  icon TEXT DEFAULT 'issue',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enable Row Level Security (RLS) on all tables
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.financial_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.transactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sponsor_leads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+
+================================================================================
+3. ENVIRONMENT CONFIGURATION & CLIENT INITIALIZATION
+================================================================================
+
+Step 3.1: Install the official Supabase JavaScript SDK
+In your terminal:
+  npm install @supabase/supabase-js
+
+Step 3.2: Configure Environment Variables
+Create or update `.env` and `.env.example`:
+  VITE_SUPABASE_URL=https://your-project-id.supabase.co
+  VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+
+Step 3.3: Instantiate the Singleton Client
+Create `/src/lib/supabaseClient.ts`:
+
+--------------------------------------------------------------------------------
+import { createClient } from '@supabase/supabase-js';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  console.warn(
+    'SupraDB / Supabase environment variables missing! Using local mock fallback.'
+  );
+}
+
+export const supabase = createClient(
+  supabaseUrl || 'https://placeholder.supabase.co',
+  supabaseAnonKey || 'placeholder-anon-key',
+  {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      storage: window.localStorage,
+    },
+    realtime: {
+      params: {
+        eventsPerSecond: 10,
+      },
+    },
+  }
+);
+--------------------------------------------------------------------------------
+
+================================================================================
+4. AUTHENTICATION & SESSION PERSISTENCE (LOGIN SCREEN INTEGRATION)
+================================================================================
+
+Wire `src/screens/LoginScreen.jsx` directly to `supabase.auth`:
+
+--------------------------------------------------------------------------------
+// In src/screens/LoginScreen.jsx
+import { supabase } from '../lib/supabaseClient';
+
+// Inside handleSubmit:
+const handleSubmit = async (e) => {
+  e.preventDefault();
+  setIsLoading(true);
+  setErrorMessage('');
+
+  try {
+    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password: password,
+    });
+
+    if (authError) throw authError;
+
+    // Fetch the linked member profile from public.profiles
+    const { data: profileData, error: profileError } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authData.user.id)
+      .single();
+
+    if (profileError) throw profileError;
+
+    onLogin(profileData);
+  } catch (err) {
+    setErrorMessage(err.message || 'Authentication failed. Check credentials.');
+  } finally {
+    setIsLoading(false);
+  }
+};
+--------------------------------------------------------------------------------
+
+In `src/App.tsx`, listen to session state updates:
+--------------------------------------------------------------------------------
+useEffect(() => {
+  // 1. Get initial active session
+  supabase.auth.getSession().then(({ data: { session } }) => {
+    if (session?.user) {
+      supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', session.user.id)
+        .single()
+        .then(({ data }) => {
+          if (data) {
+            setCurrentUser(data);
+            setIsLoggedIn(true);
+          }
+        });
+    }
+  });
+
+  // 2. Subscribe to auth changes (sign in, sign out, token refresh)
+  const { data: { subscription } } = supabase.auth.onAuthStateChange(
+    async (event, session) => {
+      if (event === 'SIGNED_IN' && session?.user) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', session.user.id)
+          .single();
+        if (data) {
+          setCurrentUser(data);
+          setIsLoggedIn(true);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        setIsLoggedIn(false);
+        setCurrentUser(null);
+      }
+    }
+  );
+
+  return () => {
+    subscription.unsubscribe();
+  };
+}, []);
+--------------------------------------------------------------------------------
+
+Sign out is cleanly handled by:
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setIsLoggedIn(false);
+    setActiveTab('home');
+  };
+
+================================================================================
+5. CORE DATA ACCESS LAYER (REACT QUERY / CUSTOM HOOKS)
+================================================================================
+
+Replace static `useState(INITIAL_INVENTORY)` with custom asynchronous fetchers.
+Example: `/src/hooks/useInventory.ts`:
+
+--------------------------------------------------------------------------------
+import { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../lib/supabaseClient';
+
+export function useInventory() {
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const fetchInventory = useCallback(async () => {
+    setLoading(true);
+    const { data, error: err } = await supabase
+      .from('inventory_items')
+      .select(`
+        *,
+        history:inventory_history(*)
+      `)
+      .order('name', { ascending: true });
+
+    if (err) {
+      setError(err.message);
+    } else {
+      setItems(data || []);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    fetchInventory();
+  }, [fetchInventory]);
+
+  return { items, loading, error, refetch: fetchInventory, setItems };
+}
+--------------------------------------------------------------------------------
+
+================================================================================
+6. ATOMIC TRANSACTIONS VIA POSTGRES RPC (INVENTORY CHECKOUT LOGIC)
+================================================================================
+
+PROBLEM:
+If Rohan and Karan both attempt to check out the last remaining "Torque Wrench"
+at 14:02:15 PM from separate mobile devices, simple client-side updates will
+cause a race condition (double checkouts and negative stock).
+
+SOLUTION:
+Create a PostgreSQL Stored Procedure (RPC) with row-level pessimistic locking
+(`FOR UPDATE`) in SupraDB:
+
+-- 6.1 Database Procedure: issue_inventory_item
+CREATE OR REPLACE FUNCTION public.issue_inventory_item(
+  p_item_id UUID,
+  p_user_id UUID,
+  p_quantity INT,
+  p_return_date DATE,
+  p_notes TEXT,
+  p_issuer_name TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_item RECORD;
+  v_user RECORD;
+  v_new_available INT;
+  v_new_issued INT;
+  v_new_status item_status_enum;
+  v_history_id UUID;
+BEGIN
+  -- 1. Lock the inventory row to prevent concurrent race conditions
+  SELECT * INTO v_item 
+  FROM public.inventory_items 
+  WHERE id = p_item_id 
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Item not found';
+  END IF;
+
+  IF v_item.available_quantity < p_quantity THEN
+    RAISE EXCEPTION 'Insufficient stock. Only % available.', v_item.available_quantity;
+  END IF;
+
+  -- 2. Lookup recipient member
+  SELECT * INTO v_user 
+  FROM public.profiles 
+  WHERE id = p_user_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Recipient member not found';
+  END IF;
+
+  -- 3. Calculate new quantities
+  v_new_available := v_item.available_quantity - p_quantity;
+  v_new_issued := v_item.issued_quantity + p_quantity;
+  IF v_new_available = 0 THEN
+    v_new_status := 'Issued';
+  ELSE
+    v_new_status := 'Available';
+  END IF;
+
+  -- 4. Update inventory row
+  UPDATE public.inventory_items
+  SET available_quantity = v_new_available,
+      issued_quantity = v_new_issued,
+      status = v_new_status,
+      updated_at = NOW()
+  WHERE id = p_item_id;
+
+  -- 5. Record History entry
+  INSERT INTO public.inventory_history (
+    item_id, user_id, member_name, type, quantity, notes, expected_return_date
+  ) VALUES (
+    p_item_id, p_user_id, v_user.name, 'issued', p_quantity, p_notes, p_return_date
+  ) RETURNING id INTO v_history_id;
+
+  -- 6. Increment member holding count
+  UPDATE public.profiles
+  SET items_holding_count = items_holding_count + 1
+  WHERE id = p_user_id;
+
+  -- 7. Add Activity Log
+  INSERT INTO public.activity_logs (
+    title, target, user_id, user_name, category, action_type, icon
+  ) VALUES (
+    v_item.name || ' issued',
+    'to ' || v_user.name,
+    p_user_id,
+    p_issuer_name,
+    'inventory',
+    'issue',
+    'issue'
+  );
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'item_id', p_item_id,
+    'new_available', v_new_available,
+    'new_issued', v_new_issued,
+    'new_status', v_new_status
+  );
+END;
+$$;
+
+-- 6.2 Frontend Call in App.tsx (handleSubmitIssue):
+const handleSubmitIssue = async ({ itemId, userId, quantity, returnDate, notes }) => {
+  const { data, error } = await supabase.rpc('issue_inventory_item', {
+    p_item_id: itemId,
+    p_user_id: userId,
+    p_quantity: quantity,
+    p_return_date: returnDate,
+    p_notes: notes || 'Issued for workshop assembly',
+    p_issuer_name: currentUser.name
+  });
+
+  if (error) {
+    showToast(`Error: ${error.message}`);
+    return;
+  }
+
+  showToast(`Successfully issued to ${data.member_name}!`);
+  refetchInventory();
+};
+
+================================================================================
+7. REALTIME SYNCHRONIZATION (MULTI-DEVICE WORKSHOP WEBSOCKETS)
+================================================================================
+
+In SupraDB / Supabase, enable Realtime on the desired tables:
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.inventory_items;
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.transactions;
+  ALTER PUBLICATION supabase_realtime ADD TABLE public.activity_logs;
+
+In React, listen to real-time events to auto-refresh all club devices:
+--------------------------------------------------------------------------------
+useEffect(() => {
+  const channel = supabase
+    .channel('workshop-live-updates')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'inventory_items' },
+      (payload) => {
+        if (payload.eventType === 'UPDATE') {
+          setInventory((prev) =>
+            prev.map((item) => (item.id === payload.new.id ? payload.new : item))
+          );
+        } else if (payload.eventType === 'INSERT') {
+          setInventory((prev) => [payload.new, ...prev]);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'activity_logs' },
+      (payload) => {
+        setActivities((prev) => [payload.new, ...prev]);
+      }
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}, []);
+--------------------------------------------------------------------------------
+
+================================================================================
+8. ROW-LEVEL SECURITY (RLS) & ROLE-BASED ACCESS CONTROL (RBAC)
+================================================================================
+
+Ensure security in the database so that regular team members cannot modify 
+treasury accounts or tamper with authorization requests:
+
+-- 8.1 Helper function to extract user role from JWT
+CREATE OR REPLACE FUNCTION public.get_user_role()
+RETURNS user_role AS $$
+  SELECT role FROM public.profiles WHERE id = auth.uid();
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+-- 8.2 Profiles Policies
+-- Any authenticated member can read the team roster
+CREATE POLICY "Profiles readable by authenticated team members"
+ON public.profiles FOR SELECT
+TO authenticated
+USING (true);
+
+-- Only Admins and Team Leads can add or edit member profiles
+CREATE POLICY "Profiles manageable by Leads and Admins"
+ON public.profiles FOR ALL
+TO authenticated
+USING (public.get_user_role() IN ('Admin', 'Team Lead'));
+
+-- 8.3 Transactions Policies
+-- Read transactions: All verified members can inspect finances
+CREATE POLICY "Transactions readable by team"
+ON public.transactions FOR SELECT
+TO authenticated
+USING (true);
+
+-- Insert/Update transactions: Finance and Team Lead only
+CREATE POLICY "Transactions writable only by Finance and Leads"
+ON public.transactions FOR INSERT
+TO authenticated
+WITH CHECK (public.get_user_role() IN ('Admin', 'Finance', 'Team Lead'));
+
+-- 8.4 Inventory Policies
+-- Read inventory: Everyone
+CREATE POLICY "Inventory readable by all"
+ON public.inventory_items FOR SELECT
+TO authenticated
+USING (true);
+
+-- Manage equipment: Inventory Lead and Admins
+CREATE POLICY "Inventory editable by inventory staff"
+ON public.inventory_items FOR ALL
+TO authenticated
+USING (public.get_user_role() IN ('Admin', 'Inventory', 'Team Lead'));
+
+================================================================================
+9. STORAGE BUCKET INTEGRATION (RECEIPTS & TOOL CAD/IMAGES)
+================================================================================
+
+To store photo receipts from `AddExpenseScreen.jsx`:
+1. In SupraDB / Supabase dashboard, create a public storage bucket named:
+   `club-receipts`
+
+2. When a member submits a receipt photo:
+--------------------------------------------------------------------------------
+export async function uploadReceiptPhoto(file: File, expenseId: string): Promise<string | null> {
+  const fileExt = file.name.split('.').pop();
+  const filePath = `${expenseId}/${Date.now()}.${fileExt}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('club-receipts')
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: true,
+    });
+
+  if (uploadError) {
+    console.error('Receipt upload failed:', uploadError);
+    return null;
+  }
+
+  const { data } = supabase.storage
+    .from('club-receipts')
+    .getPublicUrl(filePath);
+
+  return data.publicUrl;
+}
+--------------------------------------------------------------------------------
+
+================================================================================
+10. PRODUCTION MIGRATION STEP-BY-STEP CHECKLIST
+================================================================================
+
+[ ] 1. Create a SupraDB / Supabase Project:
+       - Note your Project URL and anon public API key.
+[ ] 2. Run Database DDL (Section 2):
+       - Paste the SQL script into SQL Editor to generate all tables, enums, 
+         and initial foreign key constraints.
+[ ] 3. Deploy Stored Procedure RPCs (Section 6):
+       - Execute `issue_inventory_item` and corresponding `return_inventory_item`.
+[ ] 4. Seed Initial Club Records:
+       - Import initial rows from `/src/data/users.js`, `inventory.js`, and `finance.js`.
+[ ] 5. Apply Row Level Security Policies (Section 8):
+       - Enforce role boundaries for Leads, Finance, and Members.
+[ ] 6. Install SDK and Create Client:
+       - `npm install @supabase/supabase-js`
+       - Populate `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`.
+[ ] 7. Wire Login Screen:
+       - Replace `setTimeout` in `src/screens/LoginScreen.jsx` with `supabase.auth.signInWithPassword`.
+[ ] 8. Connect React State to Realtime Channels (Section 7):
+       - Mount the WebSocket listeners in `src/App.tsx`.
+[ ] 9. Verify on Devices:
+       - Verify mobile phone view has hidden scrollbars and touch fluidity.
+       - Verify laptop screen view displays the responsive split layout and sidebar.
+
+================================================================================
+END OF SPECIFICATION: APEX RACING / FORMULA STUDENT SUPRADB ARCHITECTURE
+================================================================================

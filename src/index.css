@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --color-bg-light: #f8fafc;
+    --color-surface-light: #ffffff;
+    --color-border-light: #e2e8f0;
+    --color-text-light: #0f172a;
+    --color-muted-light: #64748b;
+  }
+
+  html.dark {
+    --color-bg-dark: #0f141c;
+    --color-surface-dark: #161c24;
+    --color-elevated-dark: #1d242e;
+    --color-border-dark: #27313f;
+    --color-text-dark: #f8fafc;
+    --color-muted-dark: #94a3b8;
+    background-color: #0f141c;
+    color: #f8fafc;
+  }
+
+  /* Full viewport height and fluid scaling for iOS Safari & PWA standalone */
+  html, body, #root {
+    min-height: 100%;
+    min-height: 100dvh;
+    width: 100%;
+    overflow-x: hidden;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply antialiased transition-colors duration-150;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Desktop scrollbar: subtle, clean, non-intrusive */
+  @media (min-width: 768px) {
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+
+    .dark ::-webkit-scrollbar-thumb {
+      background: #27313f;
+    }
+
+    .dark ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+  }
+
+  /* MOBILE & IPHONE OPTIMIZATION: Fluid momentum touch scroll, no scrollbars, no auto-zoom on inputs */
+  @media (max-width: 767px) {
+    html, body, div, main, section, ul, ol, form, article, aside {
+      scrollbar-width: none !important;
+      -ms-overflow-style: none !important;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    ::-webkit-scrollbar {
+      display: none !important;
+      width: 0px !important;
+      height: 0px !important;
+      background: transparent !important;
+    }
+
+    /* Prevent iOS Safari 2x viewport auto-zoom when focusing form inputs */
+    input, select, textarea {
+      font-size: 16px !important;
+    }
+  }
+}
+
+/* Explicit no-scrollbar utility */
+.no-scrollbar {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none !important;
+  width: 0px !important;
+  height: 0px !important;
+}
+
+/* Safe area padding utilities for iPhone notch, Dynamic Island, and home indicator */
+.pt-safe {
+  padding-top: max(12px, env(safe-area-inset-top, 12px));
+}
+
+.pb-safe {
+  padding-bottom: max(14px, env(safe-area-inset-bottom, 14px));
+}
+
+.pl-safe {
+  padding-left: max(8px, env(safe-area-inset-left, 0px));
+}
+
+.pr-safe {
+  padding-right: max(8px, env(safe-area-inset-right, 0px));
+}

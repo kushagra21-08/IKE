@@ -1,0 +1,6 @@
+{
+  "name": "Inspired Katers Electric",
+  "description": "Internal club management app for Inspired Katers Electric: tracking inventory, finance, parts issuing, expenses, and team members.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
