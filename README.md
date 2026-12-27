@@ -8,13 +8,27 @@ This contains everything you need to run your app locally.
 
 View your app in AI Studio: https://ai.studio/apps/93dae1f1-499e-42b0-873f-b7773c338c3c
 
+## Project layout
+
+- `frontend/`: React app (Vite)
+- `backend/`: Node API with Google login and Postgres, see [backend/README.md](backend/README.md)
+
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js 22+, and Postgres for the backend.
 
+Frontend, at http://localhost:3000:
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Backend, in a second terminal, after the one-time setup in [backend/README.md](backend/README.md):
+
+```bash
+cd backend
+npm install
+npm run dev
+```
