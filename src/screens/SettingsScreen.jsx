@@ -31,7 +31,7 @@ export default function SettingsScreen({
     settings?.default_loan_days ? String(settings.default_loan_days) : '7'
   );
 
-  // Opening Bank Account Balances conforming to public.settings schema
+  // Opening bank account balances
   const [openingBank, setOpeningBank] = useState(
     settings?.opening_bank !== undefined ? String(settings.opening_bank) : '145000'
   );
@@ -101,7 +101,7 @@ export default function SettingsScreen({
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">Opening Bank Account Balances</h2>
                 <p className="text-[11px] text-slate-500 dark:text-[#8E9DAE]">
-                  Base opening balances conforming to <code className="text-emerald-600 dark:text-emerald-400 font-mono">public.settings</code>
+                  Base opening balances used to initialize the club accounts
                 </p>
               </div>
             </div>

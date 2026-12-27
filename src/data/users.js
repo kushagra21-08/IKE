@@ -1,6 +1,3 @@
-// Users data conforming to public.users schema:
-// id (uuid), username (text), name (text), subsystem (text), clearance_level (integer), email (text), auth_id (uuid)
-
 export const ROLES = {
   ALL_ACCESS: 'All-Access Lead',
   ADMIN: 'Admin',
@@ -22,10 +19,8 @@ export const SUBSYSTEMS = [
   'Finance & Sponsorship',
 ];
 
-// Single All-Access User Profile conforming to public.users
 export const ALL_ACCESS_USER = {
   id: '00000000-0000-4000-8000-000000000001',
-  auth_id: '00000000-0000-4000-8000-000000000001',
   username: 'admin_ike',
   name: 'All-Access Admin',
   subsystem: 'Management & Operations',
@@ -46,7 +41,6 @@ export const INITIAL_USERS = [
   ALL_ACCESS_USER,
   {
     id: '00000000-0000-4000-8000-000000000002',
-    auth_id: '00000000-0000-4000-8000-000000000002',
     username: 'ananya_rao',
     name: 'Ananya Rao',
     subsystem: 'Chassis & Aerodynamics',
@@ -63,7 +57,6 @@ export const INITIAL_USERS = [
   },
   {
     id: '00000000-0000-4000-8000-000000000003',
-    auth_id: '00000000-0000-4000-8000-000000000003',
     username: 'rohan_mehta',
     name: 'Rohan Mehta',
     subsystem: 'Powertrain & Battery',
@@ -80,7 +73,6 @@ export const INITIAL_USERS = [
   },
   {
     id: '00000000-0000-4000-8000-000000000004',
-    auth_id: '00000000-0000-4000-8000-000000000004',
     username: 'devansh_k',
     name: 'Devansh Kulkarni',
     subsystem: 'Electronics & Telemetry',
@@ -97,7 +89,6 @@ export const INITIAL_USERS = [
   },
   {
     id: '00000000-0000-4000-8000-000000000005',
-    auth_id: '00000000-0000-4000-8000-000000000005',
     username: 'pooja_iyer',
     name: 'Pooja Iyer',
     subsystem: 'Finance & Sponsorship',

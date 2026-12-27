@@ -1,7 +1,3 @@
-// Key tracking conforming strictly to public.key_holder and public.key_history:
-// public.key_holder: id (integer), held_by (uuid -> users.id), updated_at (timestamp)
-// public.key_history: id (uuid), action (text), performed_by (uuid -> users.id), created_at (timestamp)
-
 export const INITIAL_KEY_HOLDER = [
   {
     id: 1,

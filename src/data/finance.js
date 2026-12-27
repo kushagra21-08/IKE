@@ -1,7 +1,3 @@
-// Finance data conforming to public.settings and public.transactions:
-// public.settings: opening_bank, opening_dean, opening_bitsaa, financial_year
-// public.transactions: id (uuid), date (date), account ('bank'|'dean'|'bitsaa'), type ('income'|'expense'), amount (numeric), description, vendor_source, payment_method, is_reimbursable, remarks
-
 export const SETTINGS = {
   id: 'singleton',
   opening_bank: 28450,

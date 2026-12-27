@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   X,
   ShieldCheck,
-  KeyRound
 } from 'lucide-react';
 import CarClubLogo from '../components/CarClubLogo';
 import { isSupabaseConfigured, signInWithGoogle } from '../lib/supabase';
@@ -16,14 +15,13 @@ export default function LoginScreen({ onLogin, isDarkMode, onToggleDarkMode }) {
   const [errorMessage, setErrorMessage] = useState('');
   const [showConfigModal, setShowConfigModal] = useState(false);
 
-  // Simulated Google Login fallback if Supabase env vars not yet configured
+  // Local demo login when OAuth is not configured.
   const handleSimulatedGoogleLogin = () => {
     setShowConfigModal(false);
     setIsGoogleLoading(true);
 
     const googleUser = {
       id: '00000000-0000-4000-8000-000000000001',
-      auth_id: '00000000-0000-4000-8000-000000000001',
       username: 'google_user',
       name: 'Google User (All-Access)',
       email: 'user@inspiredkaters.com',
@@ -160,7 +158,7 @@ export default function LoginScreen({ onLogin, isDarkMode, onToggleDarkMode }) {
                   onClick={() => setShowConfigModal(true)}
                   className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer pt-1"
                 >
-                  Supabase database config info
+                  Supabase OAuth setup
                 </button>
               )}
             </div>
@@ -168,7 +166,7 @@ export default function LoginScreen({ onLogin, isDarkMode, onToggleDarkMode }) {
         </div>
       </main>
 
-      {/* Supabase OAuth Configuration / Help Modal */}
+      {/* Supabase OAuth setup modal */}
       {showConfigModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white dark:bg-[#181E24] w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#222A33] shadow-2xl p-5 sm:p-6 space-y-4">
@@ -196,7 +194,7 @@ export default function LoginScreen({ onLogin, isDarkMode, onToggleDarkMode }) {
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">Supabase Google Auth</h3>
-                  <p className="text-[11px] text-slate-500 dark:text-[#8E9DAE]">Configuration &amp; Direct Sign In</p>
+                  <p className="text-[11px] text-slate-500 dark:text-[#8E9DAE]">OAuth configuration</p>
                 </div>
               </div>
               <button
@@ -209,7 +207,7 @@ export default function LoginScreen({ onLogin, isDarkMode, onToggleDarkMode }) {
 
             <div className="text-xs text-slate-600 dark:text-[#94A3B8] space-y-2">
               <p>
-                To connect to your live Supabase project for Google sign in, supply these keys in your environment:
+                To enable Google sign in, supply these Supabase OAuth settings in your environment:
               </p>
               <div className="p-2.5 rounded-xl bg-slate-900 text-emerald-400 font-mono text-[11px] space-y-1">
                 <div>VITE_SUPABASE_URL="https://your-project.supabase.co"</div>

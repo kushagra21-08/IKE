@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Routes, Route, useNavigate, useLocation, useParams, useSearchParams, Navigate } from 'react-router-dom';
+import { Routes, Route, useNavigate, useParams, useSearchParams, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import BottomNav from './components/BottomNav';
 
@@ -41,7 +41,7 @@ import { INITIAL_NOTIFICATIONS } from './data/notifications';
 
 import { CheckCircle, FolderClosed } from 'lucide-react';
 import CarClubLogo from './components/CarClubLogo';
-import { supabase, signOutSupabase, fetchUserProfile, isSupabaseConfigured } from './lib/supabase';
+import { supabase, signOutSupabase, isSupabaseConfigured } from './lib/supabase';
 
 export default function App() {
   // Dark mode state with persistence
@@ -70,7 +70,7 @@ export default function App() {
     setIsDarkMode((prev) => !prev);
   };
 
-  // Club Settings state conforming to public.settings schema (opening balances)
+  // Club settings, persisted locally (opening balances)
   const [clubSettings, setClubSettings] = useState<any>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('ike_club_settings');
@@ -171,10 +171,10 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(isSupabaseConfigured);
 
-  // Helper to map Supabase auth user to public.users schema structure
-  const mapSupabaseUser = (sbUser: any) => {
-    const meta = sbUser.user_metadata || {};
-    const fullName = meta.full_name || meta.name || sbUser.email?.split('@')[0] || 'Google User';
+  // Build the app's user shape from OAuth identity data without loading a database profile.
+  const mapAuthUser = (authUser: any) => {
+    const meta = authUser.user_metadata || {};
+    const fullName = meta.full_name || meta.name || authUser.email?.split('@')[0] || 'Google User';
     const initials = fullName
       .split(' ')
       .map((n: string) => n[0])
@@ -183,15 +183,14 @@ export default function App() {
       .toUpperCase();
 
     return {
-      id: sbUser.id,
-      auth_id: sbUser.id,
-      username: sbUser.email?.split('@')[0] || 'google_user',
+      id: authUser.id,
+      username: authUser.email?.split('@')[0] || 'google_user',
       name: fullName,
-      email: sbUser.email || 'user@inspiredkaters.com',
+      email: authUser.email || 'user@inspiredkaters.com',
       subsystem: 'Management & Operations',
       clearance_level: 2,
       initials: initials || 'GU',
-      phone: sbUser.phone || '+91 98765 43210',
+      phone: authUser.phone || '+91 98765 43210',
       role: 'All-Access Lead',
       year: 'Lead Engineer',
       avatarBg: 'bg-blue-600',
@@ -201,7 +200,7 @@ export default function App() {
     };
   };
 
-  // Supabase Google Auth session & RLS profile listener
+  // Restore and monitor the OAuth session.
   useEffect(() => {
     if (!supabase) {
       setIsAuthChecking(false);
@@ -209,13 +208,9 @@ export default function App() {
     }
 
     // Check active session on load
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        const dbProfile = await fetchUserProfile(session.user.id);
-        const u = dbProfile
-          ? { ...mapSupabaseUser(session.user), ...dbProfile }
-          : mapSupabaseUser(session.user);
-        setCurrentUser(u);
+        setCurrentUser(mapAuthUser(session.user));
         setIsLoggedIn(true);
       } else {
         setIsLoggedIn(false);
@@ -227,12 +222,9 @@ export default function App() {
     });
 
     // Listen for auth state changes (e.g. after Google OAuth redirect)
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' && session?.user) {
-        const dbProfile = await fetchUserProfile(session.user.id);
-        const u = dbProfile
-          ? { ...mapSupabaseUser(session.user), ...dbProfile }
-          : mapSupabaseUser(session.user);
+        const u = mapAuthUser(session.user);
         setCurrentUser(u);
         setIsLoggedIn(true);
         showToast(`Signed in with Google as ${u.name}`);
@@ -739,7 +731,7 @@ export default function App() {
     showToast(`Lead for ${newLead.company} added to pipeline.`);
   };
 
-  // Claim Physical Room Key (conforming to public.key_holder & public.key_history)
+  // Claim a physical room key
   const handleClaimKey = (keyId: any, note: string) => {
     const key = keys.find((k) => k.id === keyId || String(k.id) === String(keyId));
     if (!key) return;
@@ -778,7 +770,7 @@ export default function App() {
     showToast(`Claimed ${keyCode}`);
   };
 
-  // Transfer Physical Room Key (conforming to public.key_holder & public.key_history)
+  // Transfer a physical room key
   const handleTransferKey = (keyId: any, toUserId: string, toUserName: string, note: string) => {
     const key = keys.find((k) => k.id === keyId || String(k.id) === String(keyId));
     if (!key) return;
@@ -818,7 +810,7 @@ export default function App() {
     showToast(`Transferred ${keyCode} to ${targetUser.name}`);
   };
 
-  // Return Physical Room Key (conforming to public.key_holder & public.key_history)
+  // Return a physical room key
   const handleReturnKey = (keyId: any) => {
     const key = keys.find((k) => k.id === keyId || String(k.id) === String(keyId));
     if (!key) return;

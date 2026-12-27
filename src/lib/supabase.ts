@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Environment variables for SupraDB / Supabase
+// Supabase is used only for Google OAuth authentication.
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 
@@ -60,37 +60,3 @@ export async function signOutSupabase() {
   }
 }
 
-/**
- * Fetches user profile from public.profiles or public.users adhering to RLS policies
- */
-export async function fetchUserProfile(userId: string) {
-  if (!supabase) return null;
-
-  try {
-    // Try public.profiles first (SUPRADB architecture)
-    const { data: profile, error: profileErr } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (!profileErr && profile) {
-      return profile;
-    }
-
-    // Fallback to public.users (databaseschema architecture)
-    const { data: userRow, error: userErr } = await supabase
-      .from('users')
-      .select('*')
-      .eq('auth_id', userId)
-      .maybeSingle();
-
-    if (!userErr && userRow) {
-      return userRow;
-    }
-  } catch (err) {
-    console.warn('Error fetching Supabase user profile:', err);
-  }
-
-  return null;
-}
